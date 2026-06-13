@@ -1,0 +1,27 @@
+# ============================================================
+#  .env — TB Forwarder — IPS
+#  Copia este fichero junto a tb_forwarder.py
+# ============================================================
+
+# ── Broker Mosquitto (el que ya tienes corriendo) ──────────
+MQTT_BROKER=localhost
+MQTT_PORT=1883
+MQTT_USER=
+MQTT_PASSWORD=
+MQTT_BASE_TOPIC=ips
+
+# ── ThingsBoard ────────────────────────────────────────────
+TB_URL=http://localhost:8080
+
+# ── Zona válida (metros) ───────────────────────────────────
+# Ajustar a las dimensiones reales del espacio
+ZONE_X_MIN=0.0
+ZONE_X_MAX=12.0
+ZONE_Y_MIN=0.0
+ZONE_Y_MAX=12.0
+
+# ── Tags sin datos durante X segundos → status inactive ────
+STALE_TIMEOUT_S=30
+
+# ── Tokens generados por provision_thingsboard.py ──────────
+TOKENS_FILE=device_tokens.json

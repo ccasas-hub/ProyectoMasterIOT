@@ -1,0 +1,83 @@
+#include <Arduino.h>
+#include "config.h"
+#include "ble_scanner.h"
+#include "mqtt_client.h"
+
+// ============================================================
+//  main.cpp  –  Anchor BLE → MQTT
+//  Indoor Positioning System
+//
+//  Flujo:
+//    1. Escanea BLE en background (ble_scanner)
+//    2. Cada PUBLISH_INTERVAL_MS publica por MQTT el RSSI
+//       de cada tag conocido detectado (mqtt_client)
+//    3. El backend recibe los mensajes de los 3+ anchors
+//       y calcula la posición por trilateration
+// ============================================================
+
+static unsigned long _lastPublish   = 0;
+static unsigned long _lastCleanup   = 0;
+static unsigned long _lastHeartbeat = 0;
+
+void setup() {
+    Serial.begin(115200);
+    delay(500);
+
+    Serial.println("\n========================================");
+    Serial.printf("  Anchor ID : %s\n", ANCHOR_ID);
+    Serial.printf("  Posición  : (%.1f, %.1f) m\n", ANCHOR_POS_X, ANCHOR_POS_Y);
+    Serial.println("========================================\n");
+
+    // Inicializar WiFi + MQTT
+    mqttClient_init();
+
+    // Inicializar escáner BLE (arranca en background)
+    bleScanner_init();
+
+    Serial.println("[MAIN] Setup completo. Escaneando...\n");
+}
+
+void loop() {
+    unsigned long now = millis();
+
+    // 1. Mantener conexión MQTT activa
+    mqttClient_loop();
+
+    // 2. Publicar RSSI de todos los tags detectados
+    if (now - _lastPublish >= PUBLISH_INTERVAL_MS) {
+        _lastPublish = now;
+
+        const auto& devices = bleScanner_getDevices();
+
+        if (devices.empty()) {
+            Serial.printf("[MAIN] Sin tags detectados (RSSI mín: %d dBm)\n",
+                          RSSI_MIN_THRESHOLD);
+        }
+
+        for (const auto& kv : devices) {
+            const DeviceData& d = kv.second;
+
+            // Publicar por MQTT
+            mqttClient_publishRssi(d.name, d.mac, d.rssiFiltered, d.rssiRaw);
+
+            Serial.printf("[MAIN] %s | MAC: %s | RSSI: %d dBm (raw: %d)\n",
+                          d.name.c_str(), d.mac.c_str(),
+                          d.rssiFiltered, d.rssiRaw);
+        }
+    }
+
+    // 3. Limpiar dispositivos que llevan >10s sin verse
+    if (now - _lastCleanup >= 10000) {
+        _lastCleanup = now;
+        bleScanner_cleanup(10000);
+    }
+
+    // 4. Heartbeat en serie cada 30s (útil para saber que sigue vivo)
+    if (now - _lastHeartbeat >= 30000) {
+        _lastHeartbeat = now;
+        Serial.printf("[MAIN] Heartbeat | WiFi: %s | MQTT: %s | Heap: %d B\n",
+                      WiFi.status() == WL_CONNECTED ? "OK" : "FAIL",
+                      mqttClient_isConnected()       ? "OK" : "FAIL",
+                      esp_get_free_heap_size());
+    }
+}

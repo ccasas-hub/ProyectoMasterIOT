@@ -1,0 +1,77 @@
+version: '3.8'
+
+# ============================================================
+#  ThingsBoard CE — Indoor Positioning System
+#  Zorin OS / Ubuntu
+#
+#  Servicios:
+#    - thingsboard   : plataforma IoT (UI + API + Rule Engine)
+#    - tb-postgres   : base de datos PostgreSQL
+#
+#  Puertos expuestos:
+#    8080  → UI web y REST API
+#    1884  → MQTT (TB broker interno, NO usamos este)
+#    5683  → CoAP (desactivado, no lo necesitamos)
+#
+#  NOTA: Mosquitto sigue siendo el broker principal.
+#        El backend Python reenvía datos procesados a TB
+#        via HTTP REST API (más simple y sin conflictos).
+# ============================================================
+
+services:
+
+  # ── PostgreSQL ─────────────────────────────────────────────
+  tb-postgres:
+    image: postgres:15-alpine
+    container_name: tb-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       thingsboard
+      POSTGRES_USER:     thingsboard
+      POSTGRES_PASSWORD: thingsboard_pass
+    volumes:
+      - tb-postgres-data:/var/lib/postgresql/data
+    networks:
+      - tb-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thingsboard"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── ThingsBoard CE ─────────────────────────────────────────
+  thingsboard:
+    image: thingsboard/tb-postgres:3.7.0
+    container_name: thingsboard
+    restart: unless-stopped
+    depends_on:
+      tb-postgres:
+        condition: service_healthy
+    ports:
+      - "8080:9090"     # UI Web / REST API
+      - "1884:1883"     # MQTT ThingsBoard (por si se usa directo)
+    environment:
+      TB_QUEUE_TYPE:                    in-memory
+      SPRING_DATASOURCE_URL:            jdbc:postgresql://tb-postgres:5432/thingsboard
+      SPRING_DATASOURCE_USERNAME:       thingsboard
+      SPRING_DATASOURCE_PASSWORD:       thingsboard_pass
+      # Deshabilitar CoAP para ahorrar recursos
+      COAP_ENABLED:                     "false"
+      # Logs más limpios
+      LOGGING_LEVEL_ORG_THINGSBOARD:   INFO
+      # Zona horaria
+      TZ:                               Europe/Madrid
+    volumes:
+      - tb-data:/data
+      - tb-logs:/var/log/thingsboard
+    networks:
+      - tb-net
+
+volumes:
+  tb-postgres-data:
+  tb-data:
+  tb-logs:
+
+networks:
+  tb-net:
+    driver: bridge

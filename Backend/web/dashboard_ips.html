@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IPS Hospital — Localización en tiempo real</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: Arial, sans-serif; background: #1a1a2e; color: #eee; height: 100vh; display: flex; flex-direction: column; }
+
+header {
+  background: #16213e;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #0f3460;
+}
+header h1 { font-size: 18px; font-weight: 600; color: #e94560; }
+#status-bar { display: flex; gap: 16px; font-size: 13px; }
+.status-item { display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.green { background: #4caf50; }
+.dot.red { background: #e94560; }
+.dot.orange { background: #ff9800; }
+
+main {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  gap: 0;
+}
+
+#map-container {
+  flex: 1;
+  position: relative;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#map-wrapper {
+  position: relative;
+  border: 2px solid #0f3460;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 0 30px rgba(233,69,96,0.2);
+}
+
+#plano {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 120px);
+}
+
+.tag-marker {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  background: #e94560;
+  border-radius: 50%;
+  border: 3px solid white;
+  transform: translate(-50%, -50%);
+  transition: left 0.5s ease, top 0.5s ease;
+  box-shadow: 0 0 12px rgba(233,69,96,0.8);
+  cursor: pointer;
+  z-index: 10;
+}
+
+.tag-marker::after {
+  content: attr(data-label);
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #e94560;
+  color: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.tag-marker.inactive {
+  background: #666;
+  box-shadow: none;
+}
+
+#sidebar {
+  width: 280px;
+  background: #16213e;
+  border-left: 1px solid #0f3460;
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panel {
+  background: #0f3460;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.panel h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #888;
+  margin-bottom: 10px;
+}
+
+.tag-card {
+  background: #1a1a2e;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border-left: 3px solid #e94560;
+}
+
+.tag-card.inactive { border-left-color: #666; }
+
+.tag-name { font-weight: bold; font-size: 14px; margin-bottom: 4px; }
+.tag-pos { font-size: 12px; color: #aaa; }
+.tag-status { font-size: 11px; margin-top: 4px; }
+.tag-status.active { color: #4caf50; }
+.tag-status.inactive { color: #888; }
+.tag-status.alarm { color: #e94560; }
+
+.alert-card {
+  background: #1a1a2e;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-left: 3px solid #ff9800;
+  font-size: 12px;
+}
+.alert-card.critical { border-left-color: #e94560; }
+.alert-time { color: #888; font-size: 10px; margin-top: 2px; }
+
+#log {
+  font-size: 11px;
+  color: #666;
+  font-family: monospace;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.log-line { margin-bottom: 2px; }
+.log-line.ok { color: #4caf50; }
+.log-line.err { color: #e94560; }
+.log-line.warn { color: #ff9800; }
+
+.coords-display {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+.coord-box {
+  background: #1a1a2e;
+  border-radius: 4px;
+  padding: 6px;
+  text-align: center;
+}
+.coord-label { font-size: 10px; color: #888; }
+.coord-value { font-size: 18px; font-weight: bold; color: #e94560; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🏥 IPS Hospital — Localización en tiempo real</h1>
+  <div id="status-bar">
+    <div class="status-item">
+      <div class="dot" id="dot-backend"></div>
+      <span>Backend</span>
+    </div>
+    <div class="status-item">
+      <div class="dot" id="dot-data"></div>
+      <span>Datos</span>
+    </div>
+    <span id="last-update" style="color:#888;font-size:12px">--</span>
+  </div>
+</header>
+
+<main>
+  <div id="map-container">
+    <div id="map-wrapper">
+      <img id="plano" src="plano_ips.png" alt="Plano" onload="onImageLoad()"/>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div class="panel">
+      <h3>Tags activos</h3>
+      <div id="tags-list">
+        <div style="color:#666;font-size:12px">Esperando datos...</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Posición actual</h3>
+      <div class="coords-display">
+        <div class="coord-box">
+          <div class="coord-label">X (m)</div>
+          <div class="coord-value" id="coord-x">--</div>
+        </div>
+        <div class="coord-box">
+          <div class="coord-label">Y (m)</div>
+          <div class="coord-value" id="coord-y">--</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Alertas</h3>
+      <div id="alerts-list">
+        <div style="color:#666;font-size:12px">Sin alertas activas</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Log</h3>
+      <div id="log"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+// ── Configuración ─────────────────────────────────────────
+var BACKEND = 'http://localhost:8000';
+var MAP_W = 6;   // metros
+var MAP_H = 3;   // metros
+var REFRESH_MS = 1000;
+
+// ── Estado ────────────────────────────────────────────────
+var markers = {};
+var imgLoaded = false;
+
+// ── Utilidades ────────────────────────────────────────────
+function log(msg, type) {
+  var el = document.getElementById('log');
+  var line = document.createElement('div');
+  line.className = 'log-line ' + (type||'');
+  var now = new Date().toLocaleTimeString();
+  line.textContent = '[' + now + '] ' + msg;
+  el.insertBefore(line, el.firstChild);
+  if (el.children.length > 30) el.removeChild(el.lastChild);
+}
+
+function onImageLoad() {
+  imgLoaded = true;
+  log('Plano cargado', 'ok');
+}
+
+// ── Posición en píxeles ───────────────────────────────────
+function metersToPercent(x, y) {
+  var pctX = (x / MAP_W) * 100;
+  var pctY = (1 - y / MAP_H) * 100;
+  return { x: pctX, y: pctY };
+}
+
+// ── Marcador en el mapa ───────────────────────────────────
+function updateMarker(tagId, x, y, active) {
+  var wrapper = document.getElementById('map-wrapper');
+  var marker = document.getElementById('marker-' + tagId);
+
+  if (!marker) {
+    marker = document.createElement('div');
+    marker.id = 'marker-' + tagId;
+    marker.className = 'tag-marker';
+    marker.setAttribute('data-label', tagId);
+    wrapper.appendChild(marker);
+    markers[tagId] = marker;
+  }
+
+  var pos = metersToPercent(x, y);
+  marker.style.left = pos.x + '%';
+  marker.style.top = pos.y + '%';
+  marker.className = 'tag-marker' + (active ? '' : ' inactive');
+}
+
+// ── Sidebar tags ──────────────────────────────────────────
+function updateTagsList(tags) {
+  var el = document.getElementById('tags-list');
+  if (!tags || !tags.length) {
+    el.innerHTML = '<div style="color:#666;font-size:12px">Sin tags detectados</div>';
+    return;
+  }
+  el.innerHTML = '';
+  tags.forEach(function(tag) {
+    var card = document.createElement('div');
+    card.className = 'tag-card' + (tag.active ? '' : ' inactive');
+    card.innerHTML =
+      '<div class="tag-name">' + tag.name + '</div>' +
+      '<div class="tag-pos">MAC: ' + tag.mac + '</div>' +
+      (tag.active ? '<div class="tag-status active">● Activo</div>' :
+                    '<div class="tag-status inactive">○ Inactivo</div>');
+    el.appendChild(card);
+  });
+}
+
+// ── Fetch posiciones ──────────────────────────────────────
+function fetchPositions() {
+  fetch(BACKEND + '/positions/latest')
+    .then(function(r) {
+      document.getElementById('dot-backend').className = 'dot green';
+      return r.json();
+    })
+    .then(function(data) {
+      document.getElementById('dot-data').className = 'dot green';
+      document.getElementById('last-update').textContent =
+        new Date().toLocaleTimeString();
+
+      if (!data || !data.length) return;
+
+      data.forEach(function(pos) {
+        updateMarker(pos.tag_name || pos.tag_mac, pos.x, pos.y, true);
+        document.getElementById('coord-x').textContent = pos.x.toFixed(2);
+        document.getElementById('coord-y').textContent = pos.y.toFixed(2);
+        log(pos.tag_name + ' → (' + pos.x + ', ' + pos.y + ')', 'ok');
+      });
+    })
+    .catch(function(e) {
+      document.getElementById('dot-backend').className = 'dot red';
+      document.getElementById('dot-data').className = 'dot red';
+      log('Error conectando al backend', 'err');
+    });
+}
+
+// ── Fetch tags ────────────────────────────────────────────
+function fetchTags() {
+  fetch(BACKEND + '/tags')
+    .then(function(r) { return r.json(); })
+    .then(function(data) { updateTagsList(data); })
+    .catch(function() {});
+}
+
+// ── Fetch alertas ─────────────────────────────────────────
+function fetchAlerts() {
+  fetch(BACKEND + '/alerts?resolved=false')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      var el = document.getElementById('alerts-list');
+      if (!data || !data.length) {
+        el.innerHTML = '<div style="color:#4caf50;font-size:12px">✓ Sin alertas activas</div>';
+        return;
+      }
+      el.innerHTML = '';
+      data.forEach(function(alert) {
+        var card = document.createElement('div');
+        card.className = 'alert-card' + (alert.alert_type === 'OUT_OF_ZONE' ? ' critical' : '');
+        card.innerHTML =
+          '<div>' + alert.alert_type + ' — ' + alert.tag_mac + '</div>' +
+          '<div class="alert-time">' + alert.message + '</div>';
+        el.appendChild(card);
+      });
+    })
+    .catch(function() {});
+}
+
+// ── Loop principal ────────────────────────────────────────
+function tick() {
+  fetchPositions();
+}
+
+function slowTick() {
+  fetchTags();
+  fetchAlerts();
+}
+
+// Arrancar
+log('Dashboard iniciado', 'ok');
+fetchTags();
+fetchAlerts();
+setInterval(tick, REFRESH_MS);
+setInterval(slowTick, 10000);
+tick();
+</script>
+</body>
+</html>
